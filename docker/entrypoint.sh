@@ -22,6 +22,18 @@ persist Ultrastar.db /data/state/Ultrastar.db
 persist playlists /data/state/playlists
 mkdir -p /data/state/playlists
 persist remote /data/remote
+
+# Controller navigation: Moonlight's controller / Siri Remote arrive as virtual
+# gamepads. Turn on USDX's joypad support, and tell SDL to find them without
+# udev (there's no udev daemon in a container).
+export SDL_JOYSTICK_DISABLE_UDEV=1
+if [ -f /data/state/config.ini ]; then
+  grep -q '^Joypad=' /data/state/config.ini \
+    && sed -i 's/^Joypad=.*/Joypad=On/' /data/state/config.ini \
+    || printf '\n[Controller]\nJoypad=On\n' >> /data/state/config.ini
+else
+  printf '[Controller]\nJoypad=On\n' > /data/state/config.ini
+fi
 cd /opt/usdx
 
 # A restarted container keeps /tmp: clear stale locks from the last run.

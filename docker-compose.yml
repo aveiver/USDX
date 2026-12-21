@@ -17,6 +17,9 @@ services:
     volumes:
       - ./songs:/songs             # put your song folders here
       - usdx-data:/data
+      - /dev/input:/dev/input      # virtual controllers made by Sunshine show up here
+    device_cgroup_rules:
+      - 'c 13:* rmw'               # allow opening /dev/input/* nodes
     devices:
       - /dev/uinput:/dev/uinput    # lets Moonlight keyboard/controller input work
       - /dev/dri:/dev/dri          # Intel Quick Sync (N100) hardware video encoding
