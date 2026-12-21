@@ -38,6 +38,7 @@ uses
   UDLLManager,
   UIni,
   UMenu,
+  UModernUI,
   UMusic,
   URenderer,
   USongs,
@@ -172,6 +173,16 @@ type
       StaticNavigate:       integer;
       TextNavigate:         integer;
 
+      // ui-v2 phone queue: countdown to the next queued song
+      FQueueTick:           cardinal;
+      FQueueOff:            boolean;
+      // scoring off + songs queued: this screen is only an "Up next" countdown
+      FUpNextOnly:          boolean;
+      FUpNextStarted:       boolean;   // already moving on (don't act twice while fading)
+      FUpNextIdx:           integer;
+      FUpNextTex:           TTexture;  // cover of the next song, loaded from its file
+      FUpNextTexIdx:        integer;
+
       procedure RefreshTexts;
       procedure ResetScores;
 
@@ -203,6 +214,12 @@ type
       { for player static texture swapping }
       procedure LoadSwapTextures;
       procedure SwapToScreen(Screen: integer);
+
+      // ui-v2 (Midnight)
+      procedure UpdateCounters;
+      procedure DrawModern;
+      procedure DrawUpNextOnly;
+      procedure UpNextGo(StartSong: boolean);
     public
       constructor Create; override;
       destructor Destroy; override;
@@ -229,6 +246,7 @@ uses
   UPathUtils,
   UScreenPopup,
   UScreenSong,
+  URemoteQueue,
   USkins,
   USong,
   UTime,
@@ -360,6 +378,19 @@ end;
 function TScreenScore.ParseInput(PressedKey: cardinal; CharCode: UCS4Char; PressedDown: boolean): boolean;
 begin
   Result := true;
+  if PressedDown and FUpNextOnly then
+  begin
+    case PressedKey of
+      SDLK_Q:
+        Result := false;
+      SDLK_RETURN, SDLK_SPACE:
+        UpNextGo(true);
+      SDLK_ESCAPE, SDLK_BACKSPACE:
+        UpNextGo(false);
+    end;
+    Exit;
+  end;
+
   if (PressedDown) then
   begin
     // check normal keys
@@ -376,6 +407,12 @@ begin
       SDLK_ESCAPE,
       SDLK_BACKSPACE:
         begin
+          // ui-v2: first Esc just stops the queued song starting by itself
+          if FinishScreenDraw and not FQueueOff and (FQueueTick <> 0) and RemoteCanStart then
+          begin
+            FQueueOff := true;
+            Exit;
+          end;
           if (FinishScreenDraw = true) then
           begin
             if (CurrentSong.isDuet) or (ScreenSong.RapToFreestyle) or (ScreenSong.Mode = smMedley) then
@@ -395,6 +432,12 @@ begin
 
       SDLK_RETURN:
         begin
+         // ui-v2: a song is waiting in the phone queue - start it now
+         if FinishScreenDraw and not FQueueOff and RemoteCanStart then
+         begin
+           RemoteStartNext;
+           Exit;
+         end;
          if (Interaction <> -1) then
             ScreenPopupSendScore.ShowPopup(Language.Translate('SCORE_SEND_DESC'), @OnSendScore, nil)
          else
@@ -1142,6 +1185,12 @@ begin
 
   FinishScreenDraw := false;
   PreviewEnd := 0;
+  FQueueTick := 0;
+  FQueueOff := false;
+  FUpNextOnly := Boolean(Ini.KaraokeMode) and (ScreenSong.Mode = smNormal);
+  FUpNextStarted := false;
+  FUpNextIdx := -1;
+  FUpNextTexIdx := -1;
 
   {**
    * Turn backgroundmusic on
@@ -1285,12 +1334,16 @@ begin
 
   RefreshTexts;
 
-  if not (Ini.SavePlayback = 1) then
-    StartPreview
-  else
+  // the "Up next" screen stays quiet (no replay of the song just sung)
+  if not FUpNextOnly then
   begin
-    Voice := -1;
-    StartVoice;
+    if not (Ini.SavePlayback = 1) then
+      StartPreview
+    else
+    begin
+      Voice := -1;
+      StartVoice;
+    end;
   end;
 
 end;
@@ -1399,36 +1452,17 @@ begin
   if (ScreenSong.Mode = smMedley) then
     BarTime := 0;
 
-  // swap static textures to current screen ones
-  SwapToScreen(ScreenAct);
-
-  //Draw the Background
-  DrawBG;
-
-  // Let's start to arise the bars
-  UpdateAnimation;
-
-  if (ShowFinish) then
-    DrawPlayerBars;
-
-
-
-(*
-    //todo: i need a clever method to draw statics with their z value
-    for I := 0 to High(Statics) do
-      Statics[I].Draw;
-    for I := 0 to High(Text) do
-      Text[I].Draw;
-*)
-
-  // we have to swap the themeobjects values on every draw
-  // to support dual screen
-  for PlayerCounter := 1 to PlayersPlay do       //TODO: adapt for players 7 to 12
+  // ui-v2: keep the original count-up timing, draw the Midnight results
+  if FUpNextOnly then
+    DrawUpNextOnly
+  else
   begin
-    FillPlayerItems(PlayerCounter);
+    UpdateAnimation;
+    if ShowFinish then
+      UpdateCounters;
+    DrawModern;
   end;
-   //Draw Theme Objects
-  DrawFG;
+
   Result := true;
 end;
 
@@ -1813,7 +1847,12 @@ begin
       end
     end else
     begin
-      select := ScreenSong.Interaction;
+      // the song just sung (a song started from the phone queue is not the
+      // one highlighted in the song list)
+      if (CatSongs.Selected >= 0) and (CatSongs.Selected <= High(CatSongs.Song)) then
+        select := CatSongs.Selected
+      else
+        select := ScreenSong.Interaction;
       ScreenSong.SongIndex := select;
       changed := true;
     end;
@@ -1884,5 +1923,350 @@ begin
 
 end;
 
+
+{ =====================================================================
+  ui-v2: Midnight results screen
+  A card per singer: avatar, name, big total that counts up, rating,
+  a stacked bar (notes / line bonus / golden notes) and the breakdown.
+  ===================================================================== }
+
+const
+  SC_PAD = 56;
+  SCORE_QUEUE_S = 12; // phone queue: seconds on the results before the next song starts
+  UPNEXT_S = 8;       // scoring off: seconds on the "Up next" screen
+
+// count the numbers up in the same order as the old bars
+procedure TScreenScore.UpdateCounters;
+var
+  I: integer;
+begin
+  for I := 1 to PlayersPlay do
+  begin
+    if (BarScore_EaseOut_Step >= (EaseOut_MaxSteps * 10)) then
+    begin
+      if (BarPhrase_EaseOut_Step >= (EaseOut_MaxSteps * 10)) then
+        EaseScoreIn(I, sbtGolden);
+      EaseScoreIn(I, sbtLine);
+    end;
+    EaseScoreIn(I, sbtScore);
+  end;
+end;
+
+function ScoreRatingText(Total: integer): UTF8String;
+begin
+  case Total of
+    0..2009:    Result := Language.Translate('SING_SCORE_TONE_DEAF');
+    2010..4009: Result := Language.Translate('SING_SCORE_AMATEUR');
+    4010..5009: Result := Language.Translate('SING_SCORE_WANNABE');
+    5010..6009: Result := Language.Translate('SING_SCORE_HOPEFUL');
+    6010..7509: Result := Language.Translate('SING_SCORE_RISING_STAR');
+    7510..8509: Result := Language.Translate('SING_SCORE_LEAD_SINGER');
+    8510..9009: Result := Language.Translate('SING_SCORE_SUPERSTAR');
+  else
+    Result := Language.Translate('SING_SCORE_ULTRASTAR');
+  end;
+end;
+
+procedure TScreenScore.DrawModern;
+var
+  I, N, Best, BestTotal, Total, Notes, Line, Golden: integer;
+  CardW, CardH, X, Y, BarW, AvS, Seg, A1, A2, A3, BigSize: single;
+  R: TMRect;
+  Tex: TTexture;
+  PC, Gold, LineCol: TMColor;
+  Done: boolean;
+  Title, Sub: UTF8String;
+  Secs: single;
+begin
+  N := PlayersPlay;
+  if (N < 1) then
+    N := 1;
+  Gold := MColor($F5C542);
+  LineCol := MColor($8FB3FF);
+
+  // fade-in of each part follows the old animation steps (0..100)
+  A1 := BarScore_EaseOut_Step / 100;
+  A2 := BarPhrase_EaseOut_Step / 100;
+  A3 := BarGolden_EaseOut_Step / 100;
+  if (A1 > 1) then A1 := 1;
+  if (A2 > 1) then A2 := 1;
+  if (A3 > 1) then A3 := 1;
+  Done := (BarGolden_EaseOut_Step >= 100);
+
+  MBegin;
+  MFillRect(0, 0, MUI_W, MUI_H, mcBg, 1);
+
+  // header: song
+  Title := '';
+  Sub := '';
+  if (CurrentSong <> nil) then
+  begin
+    Title := CurrentSong.Title;
+    Sub := CurrentSong.Artist;
+  end;
+  MText(SC_PAD, 40, Title, 30, true, mcText, 1, mtaLeft, MUI_W - 2 * SC_PAD - 200);
+  MText(SC_PAD, 80, Sub, 18, false, mcMuted, 1, mtaLeft, MUI_W - 2 * SC_PAD - 200);
+  MText(MUI_W - SC_PAD, 48, 'Results', 18, true, mcAccent, 1, mtaRight);
+
+  // who won (only once the counting is finished)
+  Best := -1;
+  BestTotal := -1;
+  if Done and (PlayersPlay > 1) then
+    for I := 0 to PlayersPlay - 1 do
+      if (Player[I].ScoreTotalInt > BestTotal) then
+      begin
+        BestTotal := Player[I].ScoreTotalInt;
+        Best := I;
+      end;
+
+  // cards
+  CardW := (MUI_W - 2 * SC_PAD - (N - 1) * 20) / N;
+  if (CardW > 360) then
+    CardW := 360;
+  CardH := 470;
+  X := (MUI_W - (N * CardW + (N - 1) * 20)) / 2;
+  Y := 140;
+  if (N >= 4) then
+    BigSize := 40
+  else
+    BigSize := 56;
+
+  for I := 0 to PlayersPlay - 1 do
+  begin
+    R := MRect(X + I * (CardW + 20), Y, CardW, CardH);
+    MFillRound(R.X, R.Y, R.W, R.H, 24, mcSurface, 1);
+    if (I = Best) then
+      MStrokeRound(R.X - 6, R.Y - 6, R.W + 12, R.H + 12, 30, 3, mcAccent, 1)
+    else
+      MStrokeRound(R.X, R.Y, R.W, R.H, 24, 1, mcBorder, 1);
+
+    // avatar + name
+    AvS := 64;
+    Tex := AvatarPlayerTextures[I + 1];
+    if (Tex <> nil) then
+    begin
+      PC.R := Tex.ColR; PC.G := Tex.ColG; PC.B := Tex.ColB;
+      MFillRect(R.X + 24, R.Y + 24, AvS, AvS, mcBg, 1);
+      MDrawTexTint(Tex, R.X + 24, R.Y + 24, AvS, AvS, 1, PC);
+      MCornerMask(R.X + 24, R.Y + 24, AvS, AvS, 12, mcSurface);
+    end;
+    MText(R.X + 24 + AvS + 16, R.Y + 30, Player[I].Name, 22, true, mcText, 1, mtaLeft, R.W - AvS - 64);
+    if (I = Best) then
+      MText(R.X + 24 + AvS + 16, R.Y + 62, 'Winner', 16, true, mcAccent, 1)
+    else
+      MText(R.X + 24 + AvS + 16, R.Y + 62, 'P' + IntToStr(I + 1), 16, false, mcMuted, 1);
+
+    // big total that counts up
+    Notes := TextScore_ActualValue[I + 1];
+    Line := TextPhrase_ActualValue[I + 1];
+    Golden := TextGolden_ActualValue[I + 1];
+    Total := Notes + Line + Golden;
+    MText(R.X + 24, R.Y + 120, IntToStr(Total), BigSize, true, mcText, A1, mtaLeft, R.W - 48);
+
+    // rating once everything has counted in
+    if Done then
+      MText(R.X + 24, R.Y + 128 + BigSize, ScoreRatingText(Player[I].ScoreTotalInt), 20, true, mcAccent, 1, mtaLeft, R.W - 48);
+
+    // stacked bar out of the 10000 maximum
+    BarW := R.W - 48;
+    MFillRound(R.X + 24, R.Y + 230, BarW, 12, 6, mcSurface2, 1);
+    Seg := BarW * Notes / MAX_SONG_SCORE;
+    if (Seg > 1) then
+      MFillRect(R.X + 24, R.Y + 230, Seg, 12, mcAccent, A1);
+    X := R.X + 24 + Seg;
+    Seg := BarW * Line / MAX_SONG_SCORE;
+    if (Seg > 1) then
+      MFillRect(X, R.Y + 230, Seg, 12, LineCol, A2);
+    X := X + Seg;
+    Seg := BarW * Golden / MAX_SONG_SCORE;
+    if (Seg > 1) then
+      MFillRect(X, R.Y + 230, Seg, 12, Gold, A3);
+    MCornerMask(R.X + 24, R.Y + 230, BarW, 12, 6, mcSurface);
+    X := (MUI_W - (N * CardW + (N - 1) * 20)) / 2;
+
+    // breakdown
+    MFillCircle(R.X + 30, R.Y + 286, 5, mcAccent, A1);
+    MText(R.X + 44, R.Y + 276, Language.Translate('SING_NOTES'), 18, false, mcMuted, A1, mtaLeft, R.W - 150);
+    MText(R.X + R.W - 24, R.Y + 276, IntToStr(Notes), 18, true, mcText, A1, mtaRight);
+
+    MFillCircle(R.X + 30, R.Y + 326, 5, LineCol, A2);
+    MText(R.X + 44, R.Y + 316, Language.Translate('SING_PHRASE_BONUS'), 18, false, mcMuted, A2, mtaLeft, R.W - 150);
+    MText(R.X + R.W - 24, R.Y + 316, IntToStr(Line), 18, true, mcText, A2, mtaRight);
+
+    MFillCircle(R.X + 30, R.Y + 366, 5, Gold, A3);
+    MText(R.X + 44, R.Y + 356, Language.Translate('SING_GOLDEN_NOTES'), 18, false, mcMuted, A3, mtaLeft, R.W - 150);
+    MText(R.X + R.W - 24, R.Y + 356, IntToStr(Golden), 18, true, mcText, A3, mtaRight);
+  end;
+
+  // footer: countdown to the next song from the phone queue, or the key hint
+  RemotePoll;
+  if Done and not FQueueOff and RemoteCanStart then
+  begin
+    if (FQueueTick = 0) then
+      FQueueTick := SDL_GetTicks();
+    Secs := SCORE_QUEUE_S - (SDL_GetTicks() - FQueueTick) / 1000;
+    if (Secs <= 0) then
+      RemoteStartNext
+    else
+    begin
+      R := MRect(SC_PAD, 660, MUI_W - 2 * SC_PAD, 46);
+      MFillRound(R.X, R.Y, R.W, R.H, 23, mcSurface, 1);
+      MStrokeRound(R.X, R.Y, R.W, R.H, 23, 1.5, mcAccent, 1);
+      MText(R.X + 22, R.Y + 16, 'UP NEXT', 13, true, mcAccent, 1);
+      X := R.X + 22 + MTextW('UP NEXT', 13, true) + 14;
+      Title := RemoteQueueItem(0).Title + '  -  ' + RemoteQueueItem(0).Artist;
+      if (RemoteQueueItem(0).By <> '') then
+        Title := Title + '   |   Requested by ' + RemoteQueueItem(0).By;
+      MText(X, R.Y + 13, Title, 18, true, mcText, 1, mtaLeft, R.W - 520);
+      Sub := 'Starting in ' + IntToStr(Trunc(Secs) + 1) + ' s';
+      X := R.X + R.W - 22;
+      X := X - MTextW('Stay here', 15, false);
+      MText(X, R.Y + 15, 'Stay here', 15, false, mcMuted, 1);
+      X := X - 10 - MTextW('Esc', 15, true) - 16;
+      MKeyHint(X, R.Y + 15, 'Esc', '');
+      X := X - 22 - MTextW('Start now', 15, false);
+      MText(X, R.Y + 15, 'Start now', 15, false, mcMuted, 1);
+      X := X - 10 - MTextW('Enter', 15, true) - 16;
+      MKeyHint(X, R.Y + 15, 'Enter', '');
+      MText(X - 22, R.Y + 15, Sub, 15, true, mcText, 1, mtaRight);
+    end;
+  end
+  else
+  begin
+    X := SC_PAD;
+    if Done then
+      MKeyHint(X, 682, 'Enter', 'continue')
+    else
+      MKeyHint(X, 682, 'Enter', 'skip');
+  end;
+
+  MEnd;
+end;
+
+// leave the "Up next" screen: start the queued song, or back to the songs
+procedure TScreenScore.UpNextGo(StartSong: boolean);
+begin
+  if FUpNextStarted then
+    Exit;
+  FUpNextStarted := true;
+  if not (StartSong and RemoteStartNext) then
+    FadeTo(@ScreenSong);
+end;
+
+// scoring off with songs in the phone queue: a big "Up next" card and a
+// short countdown instead of the score screen
+procedure TScreenScore.DrawUpNextOnly;
+var
+  S: TSong;
+  Tex: TTexture;
+  Secs, Fr, CovS, CX, Y, BarW: single;
+  Waiting: integer;
+  Lbl: UTF8String;
+begin
+  RemotePoll;
+  Secs := UPNEXT_S;
+  if not FUpNextStarted then
+  begin
+    if RemoteCanStart then
+      FUpNextIdx := RemoteNextSongIndex
+    else
+      FUpNextIdx := -1;
+    if (FUpNextIdx < 0) then
+      UpNextGo(false)   // the queue was emptied meanwhile
+    else
+    begin
+      if (FQueueTick = 0) then
+        FQueueTick := SDL_GetTicks();
+      Secs := UPNEXT_S - (SDL_GetTicks() - FQueueTick) / 1000;
+      if (Secs <= 0) then
+        UpNextGo(true);
+    end;
+  end;
+  if (Secs < 0) then
+    Secs := 0;
+
+  MBegin;
+  MFillRect(0, 0, MUI_W, MUI_H, mcBg, 1);
+  CX := MUI_W / 2;
+
+  if (FUpNextIdx >= 0) and (FUpNextIdx <= High(CatSongs.Song)) then
+  begin
+    S := CatSongs.Song[FUpNextIdx];
+
+    MText(CX, 92, 'UP NEXT', 20, true, mcAccent, 1, mtaCenter);
+
+    // cover
+    CovS := 300;
+    Y := 136;
+    // load the cover from the song's own file (once per song)
+    if (FUpNextTexIdx <> FUpNextIdx) then
+    begin
+      FUpNextTexIdx := FUpNextIdx;
+      FreeAndNil(FUpNextTex);
+      try
+        if S.Cover.IsSet and S.Path.Append(S.Cover).IsFile then
+          FUpNextTex := Renderer.GetTexture(S.Path.Append(S.Cover), TEXTURE_TYPE_PLAIN, 0);
+      except
+        FUpNextTex := nil;
+      end;
+    end;
+    Tex := FUpNextTex;
+    if (Tex = nil) or Tex.IsEmpty then
+      Tex := S.CoverTex;
+    if (Tex <> nil) and not Tex.IsEmpty then
+      MDrawTex(Tex, CX - CovS / 2, Y, CovS, CovS, 1)
+    else
+    begin
+      MFillRect(CX - CovS / 2, Y, CovS, CovS, mcSurface2, 1);
+      MIconNote(CX, Y + CovS / 2, CovS * 0.35, mcBorder, 1);
+    end;
+    MCornerMask(CX - CovS / 2, Y, CovS, CovS, 24, mcBg);
+
+    MText(CX, Y + CovS + 26, S.Title, 40, true, mcText, 1, mtaCenter, MUI_W - 160);
+    MText(CX, Y + CovS + 80, S.Artist, 22, false, mcMuted, 1, mtaCenter, MUI_W - 160);
+
+    // who asked for it (name typed on their phone)
+    Lbl := RemoteQueueItem(0).By;
+    if (Lbl <> '') then
+    begin
+      MText(CX, Y + CovS + 118, 'Requested by ' + Lbl, 20, true, mcAccent, 1, mtaCenter, MUI_W - 160);
+      Y := Y + 34;
+    end;
+
+    // countdown bar
+    BarW := 420;
+    Y := Y + CovS + 130;
+    Fr := Secs / UPNEXT_S;
+    MFillRound(CX - BarW / 2, Y, BarW, 8, 4, mcSurface2, 1);
+    if (BarW * Fr > 8) then
+      MFillRound(CX - BarW / 2, Y, BarW * Fr, 8, 4, mcAccent, 1);
+    MText(CX, Y + 22, 'Starting in ' + IntToStr(Trunc(Secs) + 1) + ' s', 18, true, mcText, 1, mtaCenter);
+
+    Waiting := RemoteQueueCount - 1;
+    if (Waiting = 1) then
+      Lbl := '1 more song in the queue'
+    else if (Waiting > 1) then
+      Lbl := IntToStr(Waiting) + ' more songs in the queue'
+    else
+      Lbl := '';
+    if (Lbl <> '') then
+      MText(CX, Y + 52, Lbl, 15, false, mcMuted, 1, mtaCenter);
+  end;
+
+  // footer
+  Y := SC_PAD;
+  Y := Y + MKeyHint(Y, 682, 'Enter', 'start now') + 22;
+  MKeyHint(Y, 682, 'Esc', 'back to songs');
+
+  // where guests can add songs, like the song list footer
+  if (RemoteQRSize > 0) and (RemoteURL <> '') then
+  begin
+    MText(MUI_W - SC_PAD - 60 - 12, 671, 'Queue Songs', 15, true, mcText, 1, mtaRight);
+    MText(MUI_W - SC_PAD - 60 - 12, 690, 'Scan with your phone', 13, false, mcMuted, 1, mtaRight);
+    RemoteDrawQR(MUI_W - SC_PAD - 60, 657, 60, 6);
+  end;
+
+  MEnd;
+end;
 
 end.

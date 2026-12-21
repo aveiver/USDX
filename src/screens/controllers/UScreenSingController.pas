@@ -216,7 +216,9 @@ uses
   UWebcam,
   UWebSDK,
   Classes,
-  Math;
+  Math,
+  UModernSing,
+  URemoteQueue;
 
 const
   MAX_MESSAGE = 3;
@@ -538,6 +540,12 @@ begin
       SDLK_ESCAPE,
       SDLK_BACKSPACE:
       begin
+        // ui-v2: ignore Esc until the song is actually running (the screen
+        // still fading in) and once we're already leaving - a second Finish
+        // or one before OnShowFinish leaves audio/video half torn down
+        if FadeOut or not ShowFinish then
+          Exit;
+
         // record sound hack:
         //Sound[0].BufferLong
         if ScreenSong.Mode = smMedley then
@@ -551,11 +559,6 @@ begin
       SDLK_SPACE:
       begin
         Pause;
-      end;
-
-      SDLK_K:
-      begin
-        AudioPlayback.ToggleKaraoke;
       end;
 
       SDLK_RIGHT:
@@ -669,8 +672,9 @@ begin
   ScreenSing := self;
   screenSingViewRef := TScreenSingView.Create();
   CheckPlayerConfigOnNextSong := true;
-  // for now: default to letterbox but preserve aspect between songs
-  BackgroundAspectCorrection := acoLetterBox;
+  // ui-v2: fill the whole screen with the video (crop rather than add
+  // black bars); the A key still cycles crop / halfway / letterbox
+  BackgroundAspectCorrection := acoCrop;
 
   ClearSettings;
 end;
@@ -729,6 +733,9 @@ begin
     CatSongs.Selected := PlaylistMedley.Song[PlaylistMedley.CurrentMedleySong-1];
 
   CurrentSong := CatSongs.Song[CatSongs.Selected];
+
+  // ui-v2: let the phone queue page know what's on
+  RemoteNowPlaying(CurrentSong, 0, 0);
 
   {for I := 0 to High(screenSingViewRef.StaticDuet) do
     Statics[screenSingViewRef.StaticDuet[I]].Visible := CurrentSong.isDuet and (PlayersPlay > 1);}
@@ -843,6 +850,10 @@ begin
     Lyrics.LineColor_dis.B := Col.B;
     Lyrics.LineColor_dis.A := 1;
   end;
+
+  // ui-v2: Midnight lyrics placement and colours (bigger with scoring off)
+  if (Screens = 1) then
+    ModernSetupLyrics(Lyrics, Boolean(Ini.KaraokeMode));
 
   // deactivate pause
   Paused := false;
@@ -1601,6 +1612,7 @@ var
 
 begin
   Log.LogStatus('TScreenSingController.Finish', 'TScreenSingController.Finish');
+  RemoteNowPlaying(nil, 0, 0);
   AudioInput.CaptureStop;
   AudioPlayback.Stop;
   AudioPlayback.SetSyncSource(nil);
