@@ -21,12 +21,15 @@ the Apple TV shows it with the **Moonlight** app (tvOS App Store).
 
 Navigate menus with a game controller or the Siri Remote.
 
-## Microphones (the hard part)
+## Microphones: use your phones
 
-Apple TV apps can't send microphone audio to Moonlight, so singers can't use
-Apple TV mics. Plug USB mics into the **server** (the compose file passes
-`/dev/snd` through) and have people sing near it, or use a different server
-audio setup. Choose the input device in USDX's Options > Sound.
+Apple TV can't take microphone input, so singers use their phones instead.
+On each phone (same Wi-Fi) open `https://<nas-ip>:8443`, accept the
+self-signed-certificate warning, pick a player slot (1-4), tap Start and allow
+the microphone. In USDX, Options > Sound, choose "Phone mic 1" etc. as the
+input for each player. Expect some delay; adjust USDX's mic delay setting to
+compensate. Wired headphones on the phone are not needed, but keep the phone
+away from the TV speakers to avoid picking up the backing track.
 
 ## Not included: a native tvOS app
 
@@ -39,4 +42,4 @@ apps. Streaming is the realistic route.
 Written without being able to run Docker (no daemon in the authoring
 environment), so the image build and Sunshine startup are untested. Expect to
 tweak things on first run (Sunshine .deb URL, uinput permissions, GPU
-encoding). Sunshine's X11 capture uses software encoding unless you pass a GPU.
+encoding). Hardware encoding assumes the NAS's Intel iGPU at /dev/dri/renderD128 (UGREEN DXP2800 / N100); if Sunshine fails to start, remove the `encoder`/`adapter_name` lines in `docker/entrypoint.sh` to fall back to software. The phone-mic bridge was tested alone (WebSocket to FIFO), but not with PulseAudio or USDX, and whether USDX's SDL input lists the "Phone mic" sources is unconfirmed.

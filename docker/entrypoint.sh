@@ -21,10 +21,25 @@ pulseaudio --start --exit-idle-time=-1 --daemonize=yes
 pactl load-module module-null-sink sink_name=usdx >/dev/null 2>&1 || true
 pactl set-default-sink usdx >/dev/null 2>&1 || true
 
+# Phone microphones: one PulseAudio source per slot, fed by the web bridge.
+PIPES=/tmp/phonemics; mkdir -p "$PIPES"
+for n in 1 2 3 4; do
+  pactl load-module module-pipe-source source_name="phone$n" file="$PIPES/phone$n.pipe" \
+    format=s16le rate=48000 channels=1 \
+    source_properties=device.description="Phone_mic_$n" >/dev/null 2>&1 || true
+done
+if [ ! -f /data/mics.pem ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=usdx" \
+    -keyout /data/mics.key -out /data/mics.pem 2>/dev/null
+fi
+MIC_PIPE_DIR="$PIPES" python3 /opt/mics/server.py /data/mics.pem /data/mics.key &
+
 # Sunshine config: web-UI credentials from env, X11 capture.
 mkdir -p /data/.config/sunshine
 cat > /data/.config/sunshine/sunshine.conf <<CONF
 capture = x11
+encoder = vaapi
+adapter_name = /dev/dri/renderD128
 sunshine_name = UltraStar Deluxe
 CONF
 cat > /data/.config/sunshine/apps.json <<'APPS'

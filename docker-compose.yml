@@ -14,7 +14,7 @@ services:
       - usdx-data:/data
     devices:
       - /dev/uinput:/dev/uinput    # lets Moonlight keyboard/controller input work
-      - /dev/snd:/dev/snd          # optional: USB microphones on the host
+      - /dev/dri:/dev/dri          # Intel Quick Sync (N100) hardware video encoding
     restart: unless-stopped
 volumes:
   usdx-data:

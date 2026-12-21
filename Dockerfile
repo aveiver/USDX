@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
-RUN ./autogen.sh && ./configure --without-opencv && make -j"$(nproc)"
+RUN ./autogen.sh && ./configure --without-opencv --without-portaudio && make -j"$(nproc)"
 
 ########################### runtime stage ###########################
 FROM ubuntu:22.04
@@ -23,7 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl x11-utils xvfb openbox pulseaudio alsa-utils \
       libsdl2-2.0-0 libsdl2-image-2.0-0 libavformat58 libavcodec58 \
       libavutil56 libswresample3 libswscale5 libsqlite3-0 libfreetype6 \
-      libportaudio2 libportmidi0 liblua5.3-0 libgl1 libglu1-mesa \
+      libportmidi0 python3 python3-aiohttp openssl \
+      intel-media-va-driver vainfo liblua5.3-0 libgl1 libglu1-mesa \
       libgl1-mesa-dri fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
@@ -35,6 +36,7 @@ RUN curl -fsSL -o /tmp/sunshine.deb "$SUNSHINE_URL" \
 
 RUN useradd -m -s /bin/bash usdx
 COPY --from=build /src/game /opt/usdx
+COPY docker/mics /opt/mics
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh \
     && mkdir -p /songs /data && chown -R usdx:usdx /opt/usdx /songs /data
@@ -42,6 +44,6 @@ RUN chmod +x /usr/local/bin/entrypoint.sh \
 USER usdx
 WORKDIR /opt/usdx
 VOLUME ["/songs", "/data"]
-# Sunshine web UI (pairing PIN) is on https 47990.
-EXPOSE 47984/tcp 47989/tcp 47990/tcp 48010/tcp 47998-48000/udp 48002/udp
+# 8443 = phone microphone page. Sunshine web UI (pairing PIN) is on https 47990.
+EXPOSE 8443/tcp 47984/tcp 47989/tcp 47990/tcp 48010/tcp 47998-48000/udp 48002/udp
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
