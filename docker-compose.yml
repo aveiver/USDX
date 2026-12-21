@@ -1,0 +1,20 @@
+services:
+  usdx:
+    build: .
+    image: usdx-sunshine
+    # Host networking: lets Moonlight on the Apple TV discover the server
+    # (mDNS) and avoids mapping the UDP port range. Linux hosts only.
+    network_mode: host
+    environment:
+      SUNSHINE_USER: admin
+      SUNSHINE_PASS: change-me     # CHANGE THIS
+      RESOLUTION: 1920x1080
+    volumes:
+      - ./songs:/songs             # put your song folders here
+      - usdx-data:/data
+    devices:
+      - /dev/uinput:/dev/uinput    # lets Moonlight keyboard/controller input work
+      - /dev/snd:/dev/snd          # optional: USB microphones on the host
+    restart: unless-stopped
+volumes:
+  usdx-data:
