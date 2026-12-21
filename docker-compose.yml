@@ -5,7 +5,10 @@ services:
     # Host networking: lets Moonlight on the Apple TV discover the server
     # (mDNS) and avoids mapping the UDP port range. Linux hosts only.
     network_mode: host
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 80   # queue page on port 80, no :port
     environment:
+      PUBLIC_URL: http://karaoke.home           # address shown on the TV / in its QR code
       SUNSHINE_USER: admin
       SUNSHINE_PASS: change-me     # CHANGE THIS
       RESOLUTION: 1920x1080

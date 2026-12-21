@@ -38,8 +38,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends gnupg apt-trans
 RUN useradd -m -s /bin/bash usdx
 COPY --from=build /src/game /opt/usdx
 COPY docker/mics /opt/mics
+COPY remote /opt/remote
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 755 /usr/local/bin/entrypoint.sh && chmod -R a+rX /opt/mics \
+RUN chmod 755 /usr/local/bin/entrypoint.sh && chmod -R a+rX /opt/mics /opt/remote && chmod 755 /opt/remote/run-queue.sh \
     && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix \
     && mkdir -p /songs /data && chown -R usdx:usdx /opt/usdx /songs /data
 
@@ -47,5 +48,5 @@ USER usdx
 WORKDIR /opt/usdx
 VOLUME ["/songs", "/data"]
 # 8443 = phone microphone page. Sunshine web UI (pairing PIN) is on https 47990.
-EXPOSE 8443/tcp 47984/tcp 47989/tcp 47990/tcp 48010/tcp 47998-48000/udp 48002/udp
+EXPOSE 80/tcp 8080/tcp 8443/tcp 47984/tcp 47989/tcp 47990/tcp 48010/tcp 47998-48000/udp 48002/udp
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

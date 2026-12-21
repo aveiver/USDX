@@ -7,10 +7,21 @@ export XDG_RUNTIME_DIR=/tmp/runtime-usdx
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 RES="${RESOLUTION:-1920x1080}"
 
-# Songs and config persist in volumes: USDX looks in ~/.ultrastardx/songs
-mkdir -p /data/.ultrastardx
-ln -sfn /songs /data/.ultrastardx/songs
+# The game runs from /opt/usdx and keeps its config, song database and songs
+# folder right there. Point those at the /data and /songs volumes so they
+# survive rebuilds.
 export HOME=/data
+mkdir -p /data/state /data/remote
+persist() {  # persist <name-in-game-folder> <target>
+  [ -L "/opt/usdx/$1" ] || rm -rf "/opt/usdx/$1"
+  ln -sfn "$2" "/opt/usdx/$1"
+}
+persist songs /songs
+persist config.ini /data/state/config.ini
+persist Ultrastar.db /data/state/Ultrastar.db
+persist playlists /data/state/playlists
+mkdir -p /data/state/playlists
+persist remote /data/remote
 cd /opt/usdx
 
 # A restarted container keeps /tmp: clear stale locks from the last run.
@@ -23,6 +34,10 @@ openbox &
 pulseaudio --start --exit-idle-time=-1 --daemonize=yes
 pactl load-module module-null-sink sink_name=usdx >/dev/null 2>&1 || true
 pactl set-default-sink usdx >/dev/null 2>&1 || true
+
+# Phone song queue (ui-v2): web server for guests; shares files with the game.
+[ -n "${PUBLIC_URL:-}" ] && echo "$PUBLIC_URL" > /data/remote/public-url.txt
+/opt/remote/run-queue.sh /data/remote &
 
 # Phone microphones: one PulseAudio source per slot, fed by the web bridge.
 PIPES=/tmp/phonemics; mkdir -p "$PIPES"
