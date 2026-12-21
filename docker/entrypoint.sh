@@ -13,6 +13,9 @@ ln -sfn /songs /data/.ultrastardx/songs
 export HOME=/data
 cd /opt/usdx
 
+# A restarted container keeps /tmp: clear stale locks from the last run.
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+rm -rf "$XDG_RUNTIME_DIR/pulse" /tmp/phonemics
 Xvfb :0 -screen 0 "${RES}x24" +extension GLX +render -noreset &
 for _ in $(seq 50); do xdpyinfo -display :0 >/dev/null 2>&1 && break || sleep 0.2; done
 openbox &
