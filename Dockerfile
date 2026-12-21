@@ -29,10 +29,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Sunshine = game-streaming host that Moonlight (incl. the tvOS app) talks to.
-ARG SUNSHINE_URL=https://github.com/LizardByte/Sunshine/releases/latest/download/sunshine-ubuntu-22.04-amd64.deb
-RUN curl -fsSL -o /tmp/sunshine.deb "$SUNSHINE_URL" \
-    && apt-get update && apt-get install -y --no-install-recommends /tmp/sunshine.deb \
-    && rm -rf /tmp/sunshine.deb /var/lib/apt/lists/*
+# Installed from the project's apt repository (release file names change).
+RUN apt-get update && apt-get install -y --no-install-recommends gnupg apt-transport-https \
+    && curl -1sLf 'https://dl.cloudsmith.io/public/lizardbyte/stable/cfg/setup/bash.deb.sh' | bash \
+    && apt-get install -y --no-install-recommends sunshine \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN useradd -m -s /bin/bash usdx
 COPY --from=build /src/game /opt/usdx
