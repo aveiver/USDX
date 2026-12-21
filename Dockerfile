@@ -39,7 +39,7 @@ RUN useradd -m -s /bin/bash usdx
 COPY --from=build /src/game /opt/usdx
 COPY docker/mics /opt/mics
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh \
+RUN chmod 755 /usr/local/bin/entrypoint.sh && chmod -R a+rX /opt/mics \
     && mkdir -p /songs /data && chown -R usdx:usdx /opt/usdx /songs /data
 
 USER usdx
