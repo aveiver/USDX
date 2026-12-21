@@ -39,6 +39,7 @@ mkdir -p /data/.config/sunshine
 cat > /data/.config/sunshine/sunshine.conf <<CONF
 capture = x11
 encoder = vaapi
+system_tray = disabled
 adapter_name = /dev/dri/renderD128
 sunshine_name = UltraStar Deluxe
 CONF
