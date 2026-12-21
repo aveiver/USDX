@@ -9,6 +9,8 @@ services:
       SUNSHINE_USER: admin
       SUNSHINE_PASS: change-me     # CHANGE THIS
       RESOLUTION: 1920x1080
+      # Web addresses you open Sunshine's UI from (comma separated), else pairing is blocked.
+      SUNSHINE_ORIGINS: https://192.168.1.250:47990
     volumes:
       - ./songs:/songs             # put your song folders here
       - usdx-data:/data

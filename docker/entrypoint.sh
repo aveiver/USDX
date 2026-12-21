@@ -40,6 +40,7 @@ cat > /data/.config/sunshine/sunshine.conf <<CONF
 capture = x11
 encoder = vaapi
 system_tray = disabled
+${SUNSHINE_ORIGINS:+csrf_allowed_origins = $SUNSHINE_ORIGINS}
 adapter_name = /dev/dri/renderD128
 sunshine_name = UltraStar Deluxe
 CONF
