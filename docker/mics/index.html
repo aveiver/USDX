@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>USDX phone mic</title>
+<style>
+ body{font-family:system-ui;background:#111;color:#eee;text-align:center;padding:2em}
+ select,button{font-size:1.4em;padding:.6em 1em;margin:.5em;border-radius:.5em}
+ #bar{height:1em;background:#0c6;width:0;margin:1em auto;transition:width .05s}
+</style></head><body>
+<h1>🎤 Phone mic</h1>
+<p>Pick your player slot, then tap Start. Use headphones-free; hold the phone near your mouth.</p>
+<select id="slot"><option>1</option><option>2</option><option>3</option><option>4</option></select>
+<br><button id="go">Start</button>
+<div id="bar"></div><p id="status">Idle</p>
+<script>
+const $ = id => document.getElementById(id);
+let ctx, ws, stream;
+$("go").onclick = async () => {
+  if (ws) { stop(); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+  } catch (e) { $("status").textContent = "Mic denied: " + e.message; return; }
+  ctx = new AudioContext({sampleRate: 48000});
+  const code = `class P extends AudioWorkletProcessor{process(i){
+    if(i[0][0])this.port.postMessage(i[0][0].slice());return true}}
+    registerProcessor("p",P)`;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:"text/javascript"})));
+  const src = ctx.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(ctx, "p");
+  ws = new WebSocket(`wss://${location.host}/ws?slot=${$("slot").value}`);
+  ws.binaryType = "arraybuffer";
+  ws.onclose = () => { if (ws) stop("Disconnected (slot in use?)"); };
+  node.port.onmessage = e => {
+    if (!ws || ws.readyState !== 1) return;
+    const f = e.data, out = new Int16Array(f.length); let peak = 0;
+    for (let i = 0; i < f.length; i++) {
+      const s = Math.max(-1, Math.min(1, f[i])); out[i] = s * 32767;
+      peak = Math.max(peak, Math.abs(s));
+    }
+    ws.send(out.buffer); $("bar").style.width = (peak * 100) + "%";
+  };
+  src.connect(node);
+  $("go").textContent = "Stop"; $("status").textContent = "Streaming as player " + $("slot").value;
+};
+function stop(msg) {
+  const w = ws; ws = null; if (w) w.close();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (ctx) ctx.close();
+  $("go").textContent = "Start"; $("status").textContent = msg || "Idle"; $("bar").style.width = 0;
+}
+</script></body></html>

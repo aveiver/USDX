@@ -171,6 +171,7 @@ uses
   UMenuWidget            in 'menu\UMenuWidget.pas',
   UMenuEqualizer         in 'menu\UMenuEqualizer.pas',
   UMenuButtonCollection  in 'menu\UMenuButtonCollection.pas',
+  UModernUI              in 'menu\UModernUI.pas',
 
   UMenuBackground        in 'menu\UMenuBackground.pas',
   UMenuBackgroundNone    in 'menu\UMenuBackgroundNone.pas',
@@ -304,6 +305,8 @@ uses
   UScreenSong             in 'screens\UScreenSong.pas',
   UScreenSingController   in 'screens\controllers\UScreenSingController.pas',
   UScreenSingView         in 'screens\views\UScreenSingView.pas',
+  UModernSing            in 'screens\views\UModernSing.pas',
+  URemoteQueue           in 'base\URemoteQueue.pas',
   UScreenScore            in 'screens\UScreenScore.pas',
   UScreenJukebox          in 'screens\UScreenJukebox.pas',
   UScreenOptions          in 'screens\UScreenOptions.pas',

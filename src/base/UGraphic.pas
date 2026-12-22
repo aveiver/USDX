@@ -113,6 +113,7 @@ type
 
 var
   Screen:         PSDL_Window;
+  NoAntiAlias:    boolean = false;  // ui-v2: set if the driver refuses an anti-aliased context
   LoadingThread:  PSDL_Thread;
   Mutex:          PSDL_Mutex;
 
@@ -316,6 +317,16 @@ function HasWindowState(Flag: integer): boolean;
 procedure OnWindowMoved(x,y: integer);
 procedure OnWindowResized(w,h: integer);
 procedure CalculateScreenMetrics();
+
+// ui-v2: keeps ScreenW/H equal to the real drawable size (pixels). Fixes the
+// picture filling only a corner when the window grew to a bigger display
+// (e.g. a 4K TV) without a resize event, or on a scaled (HiDPI) desktop.
+procedure SyncDrawableSize;
+
+var
+  // drawable pixels per window unit; mouse positions are multiplied by these
+  WinScaleX: single = 1;
+  WinScaleY: single = 1;
 
 
 implementation
@@ -642,6 +653,30 @@ begin
   InitializeScreen;
 end;
 
+// ui-v2: creates the window with 4x anti-aliasing (smooth edges on the
+// drawn shapes); falls back to a plain window if the driver can't do it
+function CreateGameWindow(X, Y, W, H: integer; Flags: UInt32): PSDL_Window;
+begin
+  if NoAntiAlias then
+  begin
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+  end
+  else
+  begin
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
+  end;
+  Result := SDL_CreateWindow('UltraStar Deluxe loading...', X, Y, W, H, Flags);
+  if (Result = nil) then
+  begin
+    Log.LogWarn('Anti-aliased window not available, using a plain one', 'CreateGameWindow');
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+    Result := SDL_CreateWindow('UltraStar Deluxe loading...', X, Y, W, H, Flags);
+  end;
+end;
+
 procedure InitializeScreen;
 var
   S:      string;
@@ -713,21 +748,21 @@ NoDoubledResolution:
   begin
     Log.LogStatus('Set Video Mode...   Borderless fullscreen', 'SDL_SetVideoMode');
     CurrentWindowMode := Mode_Borderless;
-    screen := SDL_CreateWindow('UltraStar Deluxe loading...',
+    screen := CreateGameWindow(
               Ini.PositionX, Ini.PositionY, W, H, SDL_WINDOW_OPENGL or SDL_WINDOW_FULLSCREEN_DESKTOP or SDL_WINDOW_RESIZABLE or SDL_WINDOW_HIDDEN);
   end
   else if Fullscreen then
   begin
     Log.LogStatus('Set Video Mode...   Fullscreen', 'SDL_SetVideoMode');
     CurrentWindowMode := Mode_Fullscreen;
-    screen := SDL_CreateWindow('UltraStar Deluxe loading...',
+    screen := CreateGameWindow(
               SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, W, H, SDL_WINDOW_OPENGL or SDL_WINDOW_FULLSCREEN or SDL_WINDOW_RESIZABLE or SDL_WINDOW_HIDDEN);
   end
   else
   begin
     Log.LogStatus('Set Video Mode...   Windowed', 'SDL_SetVideoMode');
     CurrentWindowMode := Mode_Windowed;
-    screen := SDL_CreateWindow('UltraStar Deluxe loading...',
+    screen := CreateGameWindow(
               SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W, H, SDL_WINDOW_OPENGL or SDL_WINDOW_RESIZABLE or SDL_WINDOW_HIDDEN);
   end;
 
@@ -875,6 +910,36 @@ begin
   if Mode = Mode_Windowed then Mode := CurrentWindowMode;
   SetVideoMode(CurrentWindowMode xor Mode);
   Result := CurrentWindowMode;
+end;
+
+procedure SDL_GL_GetDrawableSize(window: PSDL_Window; w, h: PInt); cdecl; external SDL_LibName;
+
+procedure SyncDrawableSize;
+var
+  DW, DH, WW, WH: integer;
+begin
+  if (screen = nil) then
+    Exit;
+  DW := 0; DH := 0; WW := 0; WH := 0;
+  SDL_GL_GetDrawableSize(screen, @DW, @DH);
+  SDL_GetWindowSize(screen, @WW, @WH);
+  if (DW <= 0) or (DH <= 0) or (WW <= 0) or (WH <= 0) then
+    Exit;
+  WinScaleX := DW / WW;
+  WinScaleY := DH / WH;
+  if (DW <> ScreenW) or (DH <> ScreenH) then
+  begin
+    Log.LogStatus(Format('Drawable size %dx%d (window %dx%d), was rendering %dx%d',
+      [DW, DH, WW, WH, ScreenW, ScreenH]), 'SyncDrawableSize');
+    ScreenW := DW;
+    ScreenH := DH;
+    CalculateScreenMetrics;
+    if CurrentWindowMode = Mode_Fullscreen then
+    begin
+      Screen.W := ScreenW;
+      Screen.H := ScreenH;
+    end;
+  end;
 end;
 
 procedure OnWindowMoved(x,y: integer);

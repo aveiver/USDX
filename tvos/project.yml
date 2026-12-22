@@ -1,0 +1,26 @@
+# Generate the Xcode project with:  xcodegen generate   (brew install xcodegen)
+name: KaraokeTV
+options:
+  bundleIdPrefix: com.aveiver
+  deploymentTarget:
+    tvOS: "16.0"
+targets:
+  KaraokeTV:
+    type: application
+    platform: tvOS
+    sources:
+      - KaraokeTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aveiver.KaraokeTV
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "3"
+    info:
+      path: KaraokeTV/Info.plist
+      properties:
+        CFBundleDisplayName: Karaoke
+        UIUserInterfaceStyle: Dark
+        NSLocalNetworkUsageDescription: Finds and plays songs from your karaoke server on the home network.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true

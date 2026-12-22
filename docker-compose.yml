@@ -1,0 +1,52 @@
+services:
+  usdx:
+    build: .
+    image: usdx-sunshine
+    # Host networking: lets Moonlight on the Apple TV discover the server
+    # (mDNS) and avoids mapping the UDP port range. Linux hosts only.
+    network_mode: host
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 80   # queue page on port 80, no :port
+    environment:
+      PUBLIC_URL: http://karaoke.home           # address shown on the TV / in its QR code
+      SUNSHINE_USER: admin
+      SUNSHINE_PASS: change-me     # CHANGE THIS
+      RESOLUTION: 1280x720            # virtual screen size; smaller = lighter on the CPU
+      MAX_FPS: 30                     # game frame rate cap (10,20,30,...,60)
+      GL_THREADS: 2                   # CPU threads for software OpenGL
+      # Web addresses you open Sunshine's UI from (comma separated), else pairing is blocked.
+      SUNSHINE_ORIGINS: https://192.168.1.250:47990
+    volumes:
+      - ./songs:/songs             # put your song folders here
+      - usdx-data:/data
+      - /dev/input:/dev/input      # virtual controllers made by Sunshine show up here
+    device_cgroup_rules:
+      - 'c 13:* rmw'               # allow opening /dev/input/* nodes
+    devices:
+      - /dev/uinput:/dev/uinput    # lets Moonlight keyboard/controller input work
+      - /dev/dri:/dev/dri          # Intel Quick Sync (N100) hardware video encoding
+    restart: unless-stopped
+volumes:
+  usdx-data:
+
+# ---------------------------------------------------------------------------
+# Apple TV app mode: no game and no streaming, so almost no CPU. Use this
+# service INSTEAD of `usdx` above (same network/volumes). The tvOS app in
+# tvos/ talks to it. Enable by uncommenting and removing/stopping `usdx`.
+#
+#  karaoke-server:
+#    image: usdx-sunshine
+#    networks:
+#      plex_lan:
+#        ipv4_address: 192.168.1.241
+#    sysctls:
+#      net.ipv4.ip_unprivileged_port_start: 80
+#    environment:
+#      MODE: server
+#      PUBLIC_URL: http://karaoke.home
+#    volumes:
+#      - /volume1/karaoke/songs:/songs
+#      - usdx-data:/data
+#    group_add:
+#      - "10"
+#    restart: unless-stopped
