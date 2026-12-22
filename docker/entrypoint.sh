@@ -42,6 +42,8 @@ rm -rf "$XDG_RUNTIME_DIR/pulse" /tmp/phonemics
 Xvfb :0 -screen 0 "${RES}x24" +extension GLX +render -noreset &
 for _ in $(seq 50); do xdpyinfo -display :0 >/dev/null 2>&1 && break || sleep 0.2; done
 openbox &
+# Moonlight keyboard/mouse (uinput) -> the virtual screen; Xvfb ignores /dev/input.
+python3 /opt/inputbridge/bridge.py &
 
 pulseaudio --start --exit-idle-time=-1 --daemonize=yes
 pactl load-module module-null-sink sink_name=usdx >/dev/null 2>&1 || true
