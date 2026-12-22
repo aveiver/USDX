@@ -5,7 +5,7 @@ set -euo pipefail
 export DISPLAY=:0
 export XDG_RUNTIME_DIR=/tmp/runtime-usdx
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-RES="${RESOLUTION:-1920x1080}"
+RES="${RESOLUTION:-1280x720}"
 
 # The game runs from /opt/usdx and keeps its config, song database and songs
 # folder right there. Point those at the /data and /songs volumes so they
@@ -27,13 +27,13 @@ persist remote /data/remote
 # gamepads. Turn on USDX's joypad support, and tell SDL to find them without
 # udev (there's no udev daemon in a container).
 export SDL_JOYSTICK_DISABLE_UDEV=1
-if [ -f /data/state/config.ini ]; then
-  grep -q '^Joypad=' /data/state/config.ini \
-    && sed -i 's/^Joypad=.*/Joypad=On/' /data/state/config.ini \
-    || printf '\n[Controller]\nJoypad=On\n' >> /data/state/config.ini
-else
-  printf '[Controller]\nJoypad=On\n' > /data/state/config.ini
-fi
+INI=/data/state/config.ini
+python3 /opt/ini_set.py "$INI" Controller Joypad On
+# No monitor here, so the game draws on the CPU (llvmpipe). Fewer frames cost
+# less: cap the game's frame rate (MAX_FPS, default 30) and keep the software
+# GL from taking every core (GL_THREADS, default 2) so audio/encoding can run.
+python3 /opt/ini_set.py "$INI" Graphics MaxFramerate "${MAX_FPS:-30}"
+export LP_NUM_THREADS="${GL_THREADS:-2}"
 cd /opt/usdx
 
 # A restarted container keeps /tmp: clear stale locks from the last run.

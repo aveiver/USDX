@@ -41,7 +41,8 @@ COPY docker/mics /opt/mics
 COPY remote /opt/remote
 COPY docker/inputbridge /opt/inputbridge
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 755 /usr/local/bin/entrypoint.sh && chmod -R a+rX /opt/mics /opt/remote /opt/inputbridge && chmod 755 /opt/remote/run-queue.sh \
+COPY docker/ini_set.py /opt/ini_set.py
+RUN chmod 755 /usr/local/bin/entrypoint.sh && chmod 644 /opt/ini_set.py && chmod -R a+rX /opt/mics /opt/remote /opt/inputbridge && chmod 755 /opt/remote/run-queue.sh \
     && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix \
     && mkdir -p /songs /data && chown -R usdx:usdx /opt/usdx /songs /data
 
