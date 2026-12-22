@@ -27,14 +27,17 @@ import os
 import secrets
 import socket
 import sys
+import re
 import threading
 import time
+from collections import deque
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import qr  # noqa: E402
+import library  # noqa: E402
 
 WEB_DIR = os.path.join(HERE, 'web')
 FONT_DIR = os.path.normpath(os.path.join(HERE, '..', 'game', 'fonts', 'Helvetica'))
@@ -63,6 +66,10 @@ class Store:
         self.songs_mtime = None
         self.queue = []          # [{qid, id, key, title, artist, guest, added}]
         self.host_tokens = set()
+        self.library = {}        # id -> scanned song (files), when --songs is used
+        self.songs_dir = None
+        self.pitch = deque(maxlen=3000)   # phone microphones: pitch frames
+        self.pitch_seq = 0
         os.makedirs(os.path.join(folder, 'claims'), exist_ok=True)
         self.pin = self._load_pin()
         self._load_queue()
@@ -109,6 +116,51 @@ class Store:
     @staticmethod
     def _song_id(key):
         return hashlib.sha1(key.encode('utf-8')).hexdigest()[:12]
+
+    def scan_library(self, songs_dir):
+        """Scan the songs folder ourselves (no game running) and publish songs.tsv."""
+        self.songs_dir = songs_dir
+        found = library.scan(songs_dir)
+        atomic_write(self.path('songs.tsv'), ''.join(l + '\n' for l in library.tsv_lines(found)))
+        with self.lock:
+            self.library = {x['id']: x for x in found}
+        return found
+
+    def add_pitch(self, slot, frames):
+        """frames: [[age_ms, midi (-1 = no pitch), volume 0..1], ...] from a phone."""
+        now = int(time.time() * 1000)
+        with self.lock:
+            for fr in frames[:200]:
+                try:
+                    age, midi, vol = float(fr[0]), float(fr[1]), float(fr[2])
+                except (TypeError, ValueError, IndexError):
+                    continue
+                self.pitch_seq += 1
+                self.pitch.append({'seq': self.pitch_seq, 'slot': slot,
+                                   't': now - int(age), 'midi': midi, 'vol': vol})
+
+    def get_pitch(self, since):
+        with self.lock:
+            frames = [f for f in self.pitch if f['seq'] > since]
+            return {'now': int(time.time() * 1000), 'seq': self.pitch_seq, 'frames': frames[-600:]}
+
+    def claim(self, qid):
+        """The player started this queued song: take it off the queue."""
+        with self.lock:
+            before = len(self.queue)
+            self.queue = [q for q in self.queue if q['qid'] != qid]
+            if len(self.queue) != before:
+                self.save_queue()
+
+    def set_now_playing(self, song_id, state, elapsed, duration):
+        song = self.library.get(song_id) or self.by_id.get(song_id)
+        if state != 'playing' or not song:
+            atomic_write(self.path('nowplaying.txt'), 'state=idle\n')
+            return
+        atomic_write(self.path('nowplaying.txt'),
+                     'state=playing\nkey=%s\ntitle=%s\nartist=%s\nelapsed=%d\nduration=%d\n' %
+                     (clean(song['key']), clean(song['title']), clean(song['artist']),
+                      int(elapsed), int(duration)))
 
     def refresh_songs(self):
         p = self.path('songs.tsv')
@@ -340,6 +392,54 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_media(self, path):
+        """Serve a (possibly large) media file with HTTP Range support, which
+        AVPlayer needs for seeking and streaming."""
+        try:
+            size = os.path.getsize(path)
+            f = open(path, 'rb')
+        except OSError:
+            self.send_error(404)
+            return
+        with f:
+            start, end, status = 0, size - 1, 200
+            rng = self.headers.get('Range', '')
+            m = re.match(r'bytes=(\d*)-(\d*)$', rng.strip())
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = int(m.group(2)) if m.group(2) else size - 1
+                else:                           # suffix range: last N bytes
+                    start = max(0, size - int(m.group(2)))
+                if start >= size or start > end:
+                    self.send_response(416)
+                    self.send_header('Content-Range', 'bytes */%d' % size)
+                    self.end_headers()
+                    return
+                end = min(end, size - 1)
+                status = 206
+            ctype = mimetypes.guess_type(path)[0] or 'application/octet-stream'
+            if path.lower().endswith('.m4a'):
+                ctype = 'audio/mp4'
+            self.send_response(status)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('Content-Length', str(end - start + 1))
+            if status == 206:
+                self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
+            self.end_headers()
+            f.seek(start)
+            left = end - start + 1
+            try:
+                while left > 0:
+                    chunk = f.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
     def read_body(self):
         try:
             n = int(self.headers.get('Content-Length', '0'))
@@ -387,6 +487,43 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_file(song['cover'])
             else:
                 self.send_error(404)
+        elif p == '/api/library':
+            self.send_json(library.stats(list(st.library.values())))
+        elif p.startswith('/api/song/'):
+            song = st.library.get(p.rsplit('/', 1)[-1])
+            if not song:
+                self.send_error(404)
+            else:
+                def mk(kind, key):
+                    return '/api/media/%s/%s' % (song['id'], kind) if song[key] else None
+                ext = lambda path: os.path.splitext(path or '')[1].lower()
+                self.send_json({
+                    'id': song['id'], 'title': song['title'], 'artist': song['artist'],
+                    'year': song['year'], 'duet': song['duet'], 'bpm': song['bpm'],
+                    'gap': song['gap'], 'videoGap': song['videogap'],
+                    'start': song['start'], 'end': song['end'],
+                    'txt': mk('txt', 'txt'), 'audio': mk('audio', 'audio'),
+                    'video': mk('video', 'video'), 'cover': mk('cover', 'cover'),
+                    'instrumental': mk('instrumental', 'instrumental'),
+                    'audioPlayable': ext(song['audio']) in library.AUDIO_OK,
+                    'videoPlayable': ext(song['video']) in library.VIDEO_OK,
+                })
+        elif p.startswith('/api/media/'):
+            parts = p.split('/')           # '', 'api', 'media', id, kind
+            song = st.library.get(parts[3]) if len(parts) == 5 else None
+            path = song.get(parts[4]) if song and parts[4] in (
+                'txt', 'audio', 'video', 'cover', 'instrumental') else None
+            if path:
+                self.send_media(path)
+            else:
+                self.send_error(404)
+        elif p == '/api/pitch':
+            q = urllib.parse.parse_qs(url.query)
+            try:
+                since = int(q.get('since', ['0'])[0])
+            except ValueError:
+                since = 0
+            self.send_json(st.get_pitch(since))
         elif p == '/api/state':
             guest, new_guest, host = self.identity()
             st.refresh_songs()
@@ -419,6 +556,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'error': err}, 400, cookies)
             else:
                 self.send_json({'ok': True, 'position': len(st.queue)}, 200, cookies)
+        elif p == '/api/claim':
+            st.claim(str(body.get('qid', '')))
+            self.send_json({'ok': True}, 200, cookies)
+        elif p == '/api/nowplaying':
+            try:
+                st.set_now_playing(str(body.get('id', '')), str(body.get('state', 'idle')),
+                                   float(body.get('elapsed', 0)), float(body.get('duration', 0)))
+            except (TypeError, ValueError):
+                pass
+            self.send_json({'ok': True}, 200, cookies)
+        elif p == '/api/pitch':
+            try:
+                slot = int(body.get('slot', 1))
+            except (TypeError, ValueError):
+                slot = 1
+            frames = body.get('frames', [])
+            if isinstance(frames, list) and 1 <= slot <= 4:
+                st.add_pitch(slot, frames)
+            self.send_json({'ok': True}, 200, cookies)
         elif p == '/api/remove':
             err = st.remove(str(body.get('qid', '')), guest, host)
             self.send_json({'error': err} if err else {'ok': True}, 400 if err else 200, cookies)
@@ -450,6 +606,8 @@ def background(store, port):
     while True:
         try:
             store.process_claims()
+            if store.songs_dir and tick % 1200 == 1199:      # about every 10 minutes
+                store.scan_library(store.songs_dir)
             if tick % 60 == 0:
                 publish_address(store, port)
         except Exception as e:  # keep serving whatever happens
@@ -478,11 +636,17 @@ def main():
                     help='folder shared with the game (default: ../game/remote)')
     ap.add_argument('--port', type=int, default=int(os.environ.get('KARAOKE_PORT', '0')),
                     help='port to listen on (default: 80 if allowed, otherwise 8080)')
+    ap.add_argument('--songs', default=os.environ.get('KARAOKE_SONGS', ''),
+                    help='scan this songs folder ourselves (when no game is running)')
     args = ap.parse_args()
 
     os.makedirs(args.dir, exist_ok=True)
     store = Store(args.dir)
     Handler.store = store
+    if args.songs:
+        found = store.scan_library(args.songs)
+        print('%s Scanned %s: %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), args.songs,
+                                     library.stats(found)), flush=True)
 
     # port 80 means guests don't have to type a port; it needs
     # net.ipv4.ip_unprivileged_port_start=80 (see README), else use 8080

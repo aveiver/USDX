@@ -28,3 +28,25 @@ services:
     restart: unless-stopped
 volumes:
   usdx-data:
+
+# ---------------------------------------------------------------------------
+# Apple TV app mode: no game and no streaming, so almost no CPU. Use this
+# service INSTEAD of `usdx` above (same network/volumes). The tvOS app in
+# tvos/ talks to it. Enable by uncommenting and removing/stopping `usdx`.
+#
+#  karaoke-server:
+#    image: usdx-sunshine
+#    networks:
+#      plex_lan:
+#        ipv4_address: 192.168.1.241
+#    sysctls:
+#      net.ipv4.ip_unprivileged_port_start: 80
+#    environment:
+#      MODE: server
+#      PUBLIC_URL: http://karaoke.home
+#    volumes:
+#      - /volume1/karaoke/songs:/songs
+#      - usdx-data:/data
+#    group_add:
+#      - "10"
+#    restart: unless-stopped

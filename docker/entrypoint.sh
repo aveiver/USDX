@@ -23,6 +23,22 @@ persist playlists /data/state/playlists
 mkdir -p /data/state/playlists
 persist remote /data/remote
 
+# MODE=server: no game, no streaming - just what the Apple TV app talks to:
+# the song library + queue (port 80), and the phone-mic pages (https 8443).
+if [ "${MODE:-stream}" = "server" ]; then
+  export KARAOKE_SONGS=/songs
+  [ -n "${PUBLIC_URL:-}" ] && echo "$PUBLIC_URL" > /data/remote/public-url.txt
+  if [ ! -f /data/mics.pem ]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=karaoke" \
+      -keyout /data/mics.key -out /data/mics.pem 2>/dev/null
+  fi
+  mkdir -p /tmp/phonemics
+  MIC_PIPE_DIR=/tmp/phonemics python3 /opt/mics/server.py /data/mics.pem /data/mics.key &
+  /opt/remote/run-queue.sh /data/remote &
+  wait
+  exit 0
+fi
+
 # Controller navigation: Moonlight's controller / Siri Remote arrive as virtual
 # gamepads. Turn on USDX's joypad support, and tell SDL to find them without
 # udev (there's no udev daemon in a container).

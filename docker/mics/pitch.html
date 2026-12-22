@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karaoke mic</title>
+<style>
+ body{font-family:system-ui;background:#111;color:#eee;text-align:center;padding:1.5em}
+ select,button{font-size:1.4em;padding:.6em 1em;margin:.5em;border-radius:.5em}
+ #note{font-size:5em;font-weight:700;height:1.2em;color:#e84aa8}
+ #bar{height:1em;background:#e84aa8;width:0;margin:1em auto;transition:width .05s}
+ small{color:#888}
+</style></head><body>
+<h1>🎤 Karaoke mic</h1>
+<p>Pick your player, tap Start and sing. Keep the phone near your mouth.</p>
+<select id="slot"><option value="1">Player 1</option><option value="2">Player 2</option>
+<option value="3">Player 3</option><option value="4">Player 4</option></select><br>
+<button id="go">Start</button>
+<div id="note">–</div><div id="bar"></div><p id="status">Idle</p>
+<small>Screen stays on while this page is open.</small>
+<script src="/pitch.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const NAMES = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
+let ctx, stream, node, wake, timer, running = false, pending = [];
+let framer;
+
+$("go").onclick = async () => { running ? stop() : await start(); };
+
+async function start() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+  } catch (e) { $("status").textContent = "Mic denied: " + e.message; return; }
+  try { wake = await navigator.wakeLock.request("screen"); } catch (e) {}
+  ctx = new AudioContext();
+  const code = `class P extends AudioWorkletProcessor{process(i){
+    if(i[0][0])this.port.postMessage(i[0][0].slice());return true}}
+    registerProcessor("p",P)`;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:"text/javascript"})));
+  node = new AudioWorkletNode(ctx, "p");
+  node.port.onmessage = e => feed(e.data);
+  ctx.createMediaStreamSource(stream).connect(node);
+  running = true; framer = new Framer(ctx.sampleRate);
+  timer = setInterval(flush, 100);
+  $("go").textContent = "Stop"; $("status").textContent = "Live as player " + $("slot").value;
+}
+
+function feed(block) {
+  for (const fr of framer.push(block)) {
+    pending.push([performance.now(), fr.midi, fr.vol]);
+    $("bar").style.width = Math.min(100, fr.vol * 100) + "%";
+    $("note").textContent = fr.midi < 0 ? "–" : NAMES[((Math.round(fr.midi) % 12) + 12) % 12];
+  }
+}
+
+async function flush() {
+  if (!pending.length) return;
+  const now = performance.now(), batch = pending.map(p => [Math.round(now - p[0]), p[1], p[2]]);
+  pending = [];
+  try {
+    await fetch("/pitch-frames", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({slot: +$("slot").value, frames: batch})});
+  } catch (e) { $("status").textContent = "Can't reach the TV server"; }
+}
+
+function stop() {
+  running = false; clearInterval(timer);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (ctx) ctx.close(); if (wake) wake.release().catch(()=>{});
+  $("go").textContent = "Start"; $("status").textContent = "Idle"; $("note").textContent = "–"; $("bar").style.width = 0;
+}
+</script></body></html>
