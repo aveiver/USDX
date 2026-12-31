@@ -1,0 +1,78 @@
+name: Windows Karaoke build
+
+# Builds only the Windows installer and portable zip of the Karaoke version.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ui-v2
+
+jobs:
+  build_windows:
+    name: Build for Windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+      - name: Determine version
+        run: |
+          $VNAME=$(cat VERSION | sed "s/+dev$/+dev-$(git rev-parse --short HEAD)/")
+          echo "versionName=$VNAME" >> $env:GITHUB_ENV
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          update: false
+          install: >-
+            autoconf-wrapper
+            automake-wrapper
+            git
+            make
+            pkgconf
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-tools
+      - name: Install Dependencies
+        run: |
+          curl.exe -L --max-time 60 -o fpc-installer.exe "https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.win32.and.win64.exe/download"
+          curl.exe -L --max-time 60 -o nsis-3.05-setup.exe "https://sourceforge.net/projects/nsis/files/NSIS%203/3.05/nsis-3.05-setup.exe/download"
+          Start-Process -FilePath ".\\fpc-installer.exe" -ArgumentList "/TYPE=full /VERYSILENT /SP- /SUPPRESSMSGBOXES /NORESTART" -Wait
+          ./nsis-3.05-setup.exe /S
+      - name: Download prebuilt DLLs
+        run: |
+          python dldlls.py
+          7z x -y usdx-dlls-x86_64.zip -ogame "*.dll"
+          7z x -y usdx-dlls-x86_64.zip -osrc "config-win.inc"
+        env:
+          ARTIFACT_ACCESS_TOKEN: ${{ secrets.MxeActionsReadAccessToken }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          export PATH="/usr/bin:/mingw64/bin:/c/FPC/3.2.2/bin:/c/FPC/3.2.2/bin/i386-win32:$PATH"
+          export MAKE="/usr/bin/make"
+          export FPCCFG="/c/FPC/3.2.2/bin/i386-win32/fpc.cfg"
+          export FPCDIR="/c/FPC/3.2.2"
+          export FPCMAKE="/c/FPC/3.2.2/bin/i386-win32/fpcmake"
+          ./autogen.sh
+          ./configure
+          make
+      - name: Create installer
+        run: |
+          del game\*.debug
+          xcopy game\*.dll installer\dependencies\dll /y
+          & 'C:\Program Files (x86)\NSIS\makensis.exe' "installer/UltraStar Deluxe.nsi"
+          mv installer\dist\UltraStar.Deluxe_*_installer.exe UltraStarDeluxe-windows-installer-${{ env.versionName }}.exe
+      - name: Upload Installer Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: UltraStarDeluxe-windows-installer-${{ env.versionName }}
+          path: UltraStarDeluxe-windows-installer-${{ env.versionName }}.exe
+          if-no-files-found: error
+      - name: Add the phone queue server to the portable build
+        run: xcopy remote game\remote /E /I /Y
+      - name: Upload Portable Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: UltraStarDeluxe-windows-portable-${{ env.versionName }}
+          path: game
+          if-no-files-found: error
