@@ -7,6 +7,7 @@
  RMDir /r "$INSTDIR\plugins"
  RMDir /r "$INSTDIR\themes"
  RMDir /r "$INSTDIR\fonts"
+ RMDir /r "$INSTDIR\remote"
  RMDir /r "$INSTDIR\languages"
  RMDir /r "$INSTDIR\visuals"
  RMDir /r "$INSTDIR\resources"

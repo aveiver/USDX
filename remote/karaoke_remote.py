@@ -37,7 +37,11 @@ sys.path.insert(0, HERE)
 import qr  # noqa: E402
 
 WEB_DIR = os.path.join(HERE, 'web')
-FONT_DIR = os.path.normpath(os.path.join(HERE, '..', 'game', 'fonts', 'Helvetica'))
+# fonts: next to the source tree on Linux, next to the .exe on Windows
+FONT_DIR = next((d for d in (os.path.join(HERE, '..', 'game', 'fonts', 'Helvetica'),
+                             os.path.join(HERE, '..', 'fonts', 'Helvetica'))
+                 if os.path.isdir(d)), os.path.join(HERE, '..', 'game', 'fonts', 'Helvetica'))
+FONT_DIR = os.path.normpath(FONT_DIR)
 
 
 def atomic_write(path, text):
@@ -239,6 +243,14 @@ def lan_address():
             candidates.append(addr)
     except Exception:
         pass
+    if not candidates:
+        # Windows (no 'ip' command): the addresses of this PC's name
+        try:
+            for addr in socket.gethostbyname_ex(socket.gethostname())[2]:
+                if not addr.startswith('127.'):
+                    candidates.append(addr)
+        except OSError:
+            pass
     # home routers almost always hand out 192.168.x.x, then 172.16-31, then 10.x
     for prefix in ('192.168.', '172.', '10.'):
         for a in candidates:
@@ -460,6 +472,8 @@ def background(store, port):
 
 class QueueServer(ThreadingHTTPServer):
     daemon_threads = True
+    # on Windows "reuse" lets a second server take a port already in use
+    allow_reuse_address = os.name != 'nt'
     request_queue_size = 64
 
     def handle_error(self, request, client_address):
@@ -491,7 +505,9 @@ def main():
         try:
             httpd = QueueServer(('0.0.0.0', port), Handler)
             break
-        except PermissionError:
+        except OSError:
+            # not allowed (Linux below 1024) or already in use (Windows often
+            # has port 80 taken): try the next one
             continue
     if httpd is None:
         sys.exit('Could not open a port for the karaoke queue')

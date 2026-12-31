@@ -70,6 +70,9 @@ implementation
 uses
   Classes,
   SysUtils,
+  {$IFDEF MSWINDOWS}
+  process,
+  {$ENDIF}
   sdl2,
   UDisplay,
   UGraphic,
@@ -128,8 +131,69 @@ begin
   end;
 end;
 
+{$IFDEF MSWINDOWS}
+var
+  ServerTried: boolean = false;
+  Server:      TProcess = nil;
+
+// On Linux deploy/launch-ui-v2.sh starts the queue server. Windows has no
+// such launcher, so the game starts it itself - if Python is installed -
+// and stops it again when the game closes.
+procedure StartServer;
+var
+  Base, Script, Py: UTF8String;
+  UseLauncher: boolean;
+begin
+  if ServerTried then
+    Exit;
+  ServerTried := true;
+  try
+    Base := ExtractFilePath(ParamStr(0));
+    Script := Base + 'remote\karaoke_remote.py';
+    if not FileExists(Script) then
+      Script := Base + '..\remote\karaoke_remote.py';
+    if not FileExists(Script) then
+    begin
+      Log.LogWarn('Phone queue: remote\karaoke_remote.py not found', 'StartServer');
+      Exit;
+    end;
+    // pythonw = Python without a console window; pyw = the py launcher's
+    Py := ExeSearch('pythonw.exe', GetEnvironmentVariable('PATH'));
+    UseLauncher := false;
+    if (Py = '') then
+    begin
+      Py := ExeSearch('pyw.exe', GetEnvironmentVariable('PATH'));
+      UseLauncher := Py <> '';
+    end;
+    if (Py = '') then
+    begin
+      Log.LogWarn('Phone queue: Python not found - install it from python.org to use the phone queue',
+        'StartServer');
+      Exit;
+    end;
+    ForceDirectories(RemoteDir);
+    Server := TProcess.Create(nil);
+    Server.Executable := Py;
+    if UseLauncher then
+      Server.Parameters.Add('-3');
+    Server.Parameters.Add(Script);
+    Server.Parameters.Add('--dir');
+    Server.Parameters.Add(ExcludeTrailingPathDelimiter(RemoteDir));
+    Server.Options := [poNoConsole];
+    Server.Execute;
+    Log.LogStatus('Phone queue server started: ' + Py + ' ' + Script, 'StartServer');
+  except
+    on E: Exception do
+      Log.LogWarn('Phone queue server could not start: ' + E.Message, 'StartServer');
+  end;
+end;
+{$ENDIF}
+
 procedure EnsureLists;
 begin
+  {$IFDEF MSWINDOWS}
+  StartServer;
+  {$ENDIF}
   if (Claimed = nil) then
   begin
     Claimed := TStringList.Create;
@@ -532,6 +596,18 @@ begin
 end;
 
 finalization
+  {$IFDEF MSWINDOWS}
+  // the game is closing: stop the queue server it started
+  if (Server <> nil) then
+  begin
+    try
+      if Server.Running then
+        Server.Terminate(0);
+    except
+    end;
+    Server.Free;
+  end;
+  {$ENDIF}
   Claimed.Free;
   QR.Free;
   KeyIndex.Free;

@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - master
+      - ui-v2
+  workflow_dispatch:
   pull_request:
   # Run every day at 5:40.
   schedule:
@@ -69,6 +71,8 @@ jobs:
           name: UltraStarDeluxe-windows-installer-${{ env.versionName }}
           path: UltraStarDeluxe-windows-installer-${{ env.versionName }}.exe
           if-no-files-found: error
+      - name: Add the phone queue server to the portable build
+        run: xcopy remote game\remote /E /I /Y
       - name: Upload Portable Artifact
         uses: actions/upload-artifact@v6
         with:

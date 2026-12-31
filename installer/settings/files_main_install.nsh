@@ -175,6 +175,8 @@ File /r /x .git /x .gitignore ..\game\resources
 File /r /x .git /x .gitignore ..\game\visuals
 File /r /x .git /x .gitignore ..\game\webs
 File /r /x .git /x .gitignore ..\game\avatars
+; ui-v2: the phone song queue server (started by the game when Python is installed)
+File /r /x .git /x .gitignore /x __pycache__ ..\remote
 
 ; Root dir:
 
