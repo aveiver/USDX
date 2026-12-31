@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - master
+      - ui-v2
+  workflow_dispatch:
   pull_request:
   # Run every day at 5:40.
   schedule:
