@@ -10,7 +10,7 @@ on:
 jobs:
   build_windows:
     name: Build for Windows
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v6
@@ -19,22 +19,22 @@ jobs:
           $VNAME=$(cat VERSION | sed "s/+dev$/+dev-$(git rev-parse --short HEAD)/")
           echo "versionName=$VNAME" >> $env:GITHUB_ENV
       - name: Setup MSYS2
+        # same toolchain the upstream project uses now (the old MSYS +
+        # mingw64 package set no longer installs)
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MSYS
+          msystem: UCRT64
           update: false
           install: >-
-            autoconf-wrapper
-            automake-wrapper
+            base-devel
             git
-            make
-            pkgconf
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-tools
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-autotools
+            unzip
       - name: Install Dependencies
         run: |
-          curl.exe -L --max-time 60 -o fpc-installer.exe "https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.win32.and.win64.exe/download"
-          curl.exe -L --max-time 60 -o nsis-3.05-setup.exe "https://sourceforge.net/projects/nsis/files/NSIS%203/3.05/nsis-3.05-setup.exe/download"
+          curl.exe -fL --retry 5 --connect-timeout 30 --max-time 600 -o fpc-installer.exe "https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.win32.and.win64.exe/download"
+          curl.exe -fL --retry 5 --connect-timeout 30 --max-time 600 -o nsis-3.05-setup.exe "https://sourceforge.net/projects/nsis/files/NSIS%203/3.05/nsis-3.05-setup.exe/download"
           Start-Process -FilePath ".\\fpc-installer.exe" -ArgumentList "/TYPE=full /VERYSILENT /SP- /SUPPRESSMSGBOXES /NORESTART" -Wait
           ./nsis-3.05-setup.exe /S
       - name: Download prebuilt DLLs
@@ -48,8 +48,7 @@ jobs:
       - name: Build
         shell: msys2 {0}
         run: |
-          export PATH="/usr/bin:/mingw64/bin:/c/FPC/3.2.2/bin:/c/FPC/3.2.2/bin/i386-win32:$PATH"
-          export MAKE="/usr/bin/make"
+          export PATH="$PATH:/c/FPC/3.2.2/bin:/c/FPC/3.2.2/bin/i386-win32"
           export FPCCFG="/c/FPC/3.2.2/bin/i386-win32/fpc.cfg"
           export FPCDIR="/c/FPC/3.2.2"
           export FPCMAKE="/c/FPC/3.2.2/bin/i386-win32/fpcmake"
